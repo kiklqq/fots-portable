@@ -1,7 +1,7 @@
 //! MK registry key allowlist and portable `.reg` sidecar file persistence.
 
 use crate::hooks_file;
-use crate::log::{hex_decode, hex_encode, to_ansi_string, to_wide_nul, HookGuard};
+use crate::log::{HookGuard, hex_decode, hex_encode, to_ansi_string, to_wide_nul};
 use crate::path::{
     ensure_parent_directory, equals_ci, normalize_path, path_exists_raw, starts_with_ci,
 };
@@ -11,9 +11,9 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, DeleteFileW, FlushFileBuffers, GetFileAttributesW, ReadFile, WriteFile,
-    CREATE_ALWAYS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
-    INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
+    CREATE_ALWAYS, CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+    FILE_SHARE_READ, FlushFileBuffers, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
+    ReadFile, WriteFile,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_DYN_DATA,
@@ -217,26 +217,28 @@ unsafe fn open_raw_file(
     share: u32,
     disposition: u32,
 ) -> windows_sys::Win32::Foundation::HANDLE {
-    if let Some(orig) = hooks_file::orig_create_file_w() {
-        orig(
-            wide.as_ptr(),
-            access,
-            share,
-            core::ptr::null(),
-            disposition,
-            FILE_ATTRIBUTE_NORMAL,
-            core::ptr::null_mut(),
-        )
-    } else {
-        CreateFileW(
-            wide.as_ptr(),
-            access,
-            share,
-            core::ptr::null(),
-            disposition,
-            FILE_ATTRIBUTE_NORMAL,
-            core::ptr::null_mut(),
-        )
+    unsafe {
+        if let Some(orig) = hooks_file::orig_create_file_w() {
+            orig(
+                wide.as_ptr(),
+                access,
+                share,
+                core::ptr::null(),
+                disposition,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        } else {
+            CreateFileW(
+                wide.as_ptr(),
+                access,
+                share,
+                core::ptr::null(),
+                disposition,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        }
     }
 }
 

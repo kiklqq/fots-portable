@@ -224,15 +224,19 @@ fn import_copies_files_overwrites_conflicts_preserves_other_portable_and_keeps_s
     );
 
     assert!(deleted_reg_keys.is_empty());
-    assert!(vanilla_my_games_dir(&ws.mapper)
-        .unwrap()
-        .join("Save")
-        .join("slot0.sav")
-        .is_file());
-    assert!(vanilla_local_low_game_dir(&ws.mapper)
-        .unwrap()
-        .join("Player.log")
-        .is_file());
+    assert!(
+        vanilla_my_games_dir(&ws.mapper)
+            .unwrap()
+            .join("Save")
+            .join("slot0.sav")
+            .is_file()
+    );
+    assert!(
+        vanilla_local_low_game_dir(&ws.mapper)
+            .unwrap()
+            .join("Player.log")
+            .is_file()
+    );
 }
 
 #[test]
@@ -355,13 +359,17 @@ fn ask_next_time_leaves_sources_untouched() {
     .expect("AskNextTime succeeds");
 
     assert_eq!(reg_calls, 0);
-    assert!(vanilla_my_games_dir(&ws.mapper)
-        .unwrap()
-        .join("config.cfg")
-        .is_file());
-    assert!(vanilla_local_low_game_dir(&ws.mapper)
-        .unwrap()
-        .join("Player.log")
-        .is_file());
+    assert!(
+        vanilla_my_games_dir(&ws.mapper)
+            .unwrap()
+            .join("config.cfg")
+            .is_file()
+    );
+    assert!(
+        vanilla_local_low_game_dir(&ws.mapper)
+            .unwrap()
+            .join("Player.log")
+            .is_file()
+    );
     assert!(!is_skip_check_present(&ws.portable_root()));
 }

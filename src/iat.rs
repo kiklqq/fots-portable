@@ -16,15 +16,15 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64, IMAGE_NT_OPTIONAL_HDR64_MAGIC,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
     TH32CS_SNAPMODULE32,
 };
 use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
+    GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
-use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_READWRITE};
+use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::SystemServices::{
     IMAGE_DOS_HEADER, IMAGE_DOS_SIGNATURE, IMAGE_IMPORT_BY_NAME, IMAGE_IMPORT_DESCRIPTOR,
     IMAGE_NT_SIGNATURE,
@@ -103,15 +103,17 @@ pub fn pin_self_module() {
 }
 
 unsafe fn resolve_exports_from(module: HMODULE, names: &[&str], register: fn(&str, usize) -> bool) {
-    if module.is_null() {
-        return;
-    }
-    for &name in names {
-        let mut cstr = Vec::with_capacity(name.len() + 1);
-        cstr.extend_from_slice(name.as_bytes());
-        cstr.push(0);
-        if let Some(proc) = GetProcAddress(module, cstr.as_ptr()) {
-            register(name, proc as usize);
+    unsafe {
+        if module.is_null() {
+            return;
+        }
+        for &name in names {
+            let mut cstr = Vec::with_capacity(name.len() + 1);
+            cstr.extend_from_slice(name.as_bytes());
+            cstr.push(0);
+            if let Some(proc) = GetProcAddress(module, cstr.as_ptr()) {
+                register(name, proc as usize);
+            }
         }
     }
 }
@@ -121,20 +123,22 @@ unsafe fn resolve_exports_from(module: HMODULE, names: &[&str], register: fn(&st
 /// # Safety
 /// `base` must point to the start of a readable PE image mapping.
 pub(crate) unsafe fn pe64_nt_headers(base: *const u8) -> Option<&'static IMAGE_NT_HEADERS64> {
-    if base.is_null() {
-        return None;
+    unsafe {
+        if base.is_null() {
+            return None;
+        }
+        let dos = &*(base as *const IMAGE_DOS_HEADER);
+        if dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 || dos.e_lfanew > 0x100000 {
+            return None;
+        }
+        let nt = &*(base.add(dos.e_lfanew as usize) as *const IMAGE_NT_HEADERS64);
+        if nt.Signature != IMAGE_NT_SIGNATURE
+            || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC
+        {
+            return None;
+        }
+        Some(nt)
     }
-    let dos = &*(base as *const IMAGE_DOS_HEADER);
-    if dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 || dos.e_lfanew > 0x100000 {
-        return None;
-    }
-    let nt = &*(base.add(dos.e_lfanew as usize) as *const IMAGE_NT_HEADERS64);
-    if nt.Signature != IMAGE_NT_SIGNATURE
-        || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC
-    {
-        return None;
-    }
-    Some(nt)
 }
 
 /// Resolve all original Win32 file and registry function pointers upfront before patching IATs.
@@ -200,10 +204,10 @@ pub fn resolve_originals_upfront() {
         resolve_exports_from(k32, K32_NAMES, hooks_file::register_original);
         resolve_exports_from(adv, ADV_NAMES, hooks_registry::register_original);
 
-        if !shlw.is_null() {
-            if let Some(proc) = GetProcAddress(shlw, c"SHDeleteKeyW".as_ptr().cast()) {
-                hooks_registry::register_original("SHDeleteKeyW", proc as usize);
-            }
+        if !shlw.is_null()
+            && let Some(proc) = GetProcAddress(shlw, c"SHDeleteKeyW".as_ptr().cast())
+        {
+            hooks_registry::register_original("SHDeleteKeyW", proc as usize);
         }
     }
 }
@@ -225,35 +229,37 @@ unsafe fn patch_slot(
     slot: *mut *mut c_void,
     replacement: *mut c_void,
 ) -> Option<usize> {
-    if (*slot) == replacement {
-        return None;
+    unsafe {
+        if (*slot) == replacement {
+            return None;
+        }
+        let mut old_protect: u32 = 0;
+        if VirtualProtect(
+            slot as *const c_void,
+            core::mem::size_of::<*mut c_void>(),
+            PAGE_READWRITE,
+            &mut old_protect,
+        ) == 0
+        {
+            return None;
+        }
+        let original = *slot as usize;
+        *slot = replacement;
+        let mut ignored: u32 = 0;
+        VirtualProtect(
+            slot as *const c_void,
+            core::mem::size_of::<*mut c_void>(),
+            old_protect,
+            &mut ignored,
+        );
+        let mut state = patch_state().lock().unwrap_or_else(|e| e.into_inner());
+        state.patches.push(PatchRecord {
+            module: module as usize,
+            slot: slot as usize,
+            original,
+        });
+        Some(original)
     }
-    let mut old_protect: u32 = 0;
-    if VirtualProtect(
-        slot as *const c_void,
-        core::mem::size_of::<*mut c_void>(),
-        PAGE_READWRITE,
-        &mut old_protect,
-    ) == 0
-    {
-        return None;
-    }
-    let original = *slot as usize;
-    *slot = replacement;
-    let mut ignored: u32 = 0;
-    VirtualProtect(
-        slot as *const c_void,
-        core::mem::size_of::<*mut c_void>(),
-        old_protect,
-        &mut ignored,
-    );
-    let mut state = patch_state().lock().unwrap_or_else(|e| e.into_inner());
-    state.patches.push(PatchRecord {
-        module: module as usize,
-        slot: slot as usize,
-        original,
-    });
-    Some(original)
 }
 
 /// Patch `GameAssembly.dll`'s static IL2CPP `kKernel32Functions` table (RVA `0x3aa2520`)
@@ -366,113 +372,117 @@ pub fn patch_game_assembly_pinvoke_table(ga_base: usize) {
 /// # Safety
 /// `module` must be null or a valid mapped PE64 module handle in the current process.
 pub unsafe fn patch_module_imports(module: HMODULE) {
-    if module.is_null() {
-        return;
-    }
-    if module == self_module() {
-        return;
-    }
+    unsafe {
+        if module.is_null() {
+            return;
+        }
+        if module == self_module() {
+            return;
+        }
 
-    let mut mod_base_name = String::new();
-    let mut mod_path = [0u16; MAX_PATH as usize];
-    let len = GetModuleFileNameW(module, mod_path.as_mut_ptr(), MAX_PATH);
-    if len > 0 {
-        let full = String::from_utf16_lossy(&mod_path[..len as usize]);
-        let base = match full.rfind('\\') {
-            Some(pos) => &full[pos + 1..],
-            None => full.as_str(),
+        let mut mod_base_name = String::new();
+        let mut mod_path = [0u16; MAX_PATH as usize];
+        let len = GetModuleFileNameW(module, mod_path.as_mut_ptr(), MAX_PATH);
+        if len > 0 {
+            let full = String::from_utf16_lossy(&mod_path[..len as usize]);
+            let base = match full.rfind('\\') {
+                Some(pos) => &full[pos + 1..],
+                None => full.as_str(),
+            };
+            mod_base_name = to_ansi_string(base);
+            if equals_ci(base, "ntdll.dll")
+                || equals_ci(base, "kernel32.dll")
+                || equals_ci(base, "kernelbase.dll")
+            {
+                return;
+            }
+        }
+
+        {
+            let mut state = patch_state().lock().unwrap_or_else(|e| e.into_inner());
+            if !state.patched_bases.insert(module as usize) {
+                return;
+            }
+        }
+
+        let base = module as *const u8;
+        let Some(nt) = pe64_nt_headers(base) else {
+            return;
         };
-        mod_base_name = to_ansi_string(base);
-        if equals_ci(base, "ntdll.dll")
-            || equals_ci(base, "kernel32.dll")
-            || equals_ci(base, "kernelbase.dll")
+        if (nt.OptionalHeader.NumberOfRvaAndSizes as usize) <= IMAGE_DIRECTORY_ENTRY_IMPORT as usize
         {
             return;
         }
-    }
-
-    {
-        let mut state = patch_state().lock().unwrap_or_else(|e| e.into_inner());
-        if !state.patched_bases.insert(module as usize) {
+        let import_dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
+        if import_dir.VirtualAddress == 0 || import_dir.Size == 0 {
             return;
         }
-    }
 
-    let base = module as *const u8;
-    let Some(nt) = pe64_nt_headers(base) else {
-        return;
-    };
-    if (nt.OptionalHeader.NumberOfRvaAndSizes as usize) <= IMAGE_DIRECTORY_ENTRY_IMPORT as usize {
-        return;
-    }
-    let import_dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
-    if import_dir.VirtualAddress == 0 || import_dir.Size == 0 {
-        return;
-    }
+        let mut desc =
+            base.add(import_dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
+        let mut patched_slots: usize = 0;
 
-    let mut desc = base.add(import_dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
-    let mut patched_slots: usize = 0;
-
-    while (*desc).Name != 0 {
-        let dll_name = from_ansi_ptr(base.add((*desc).Name as usize));
-        let lower = dll_name.to_ascii_lowercase();
-        if lower == "kernel32.dll" || lower == "advapi32.dll" || lower == "shlwapi.dll" {
-            let oft = (*desc).Anonymous.OriginalFirstThunk;
-            let ft = (*desc).FirstThunk;
-            // Names live in OriginalFirstThunk (INT). Never fall back to FirstThunk
-            // when OriginalFirstThunk == 0 (resolved VAs, not RVAs).
-            if oft == 0 || ft == 0 {
-                log_line(
-                    "iat-hook",
-                    "PatchModuleImports",
-                    "info",
-                    &format!("{mod_base_name}!{dll_name}"),
-                    "OriginalFirstThunk or FirstThunk missing (not found); skipped",
-                );
-            } else {
-                let names = base.add(oft as usize) as *const IMAGE_THUNK_DATA64;
-                let iat = base.add(ft as usize) as *mut IMAGE_THUNK_DATA64;
-                let mut i = 0usize;
-                loop {
-                    let addr_of_data = (*names.add(i)).u1.AddressOfData;
-                    if addr_of_data == 0 {
-                        break;
-                    }
-                    if (addr_of_data & IMAGE_ORDINAL_FLAG64) == 0 {
-                        let by_name =
-                            base.add(addr_of_data as usize) as *const IMAGE_IMPORT_BY_NAME;
-                        let fn_name = from_ansi_ptr((*by_name).Name.as_ptr() as *const u8);
-                        if let Some(replacement) = replacement_for(&fn_name) {
-                            let slot = iat.add(i) as *mut *mut c_void;
-                            if let Some(orig) = patch_slot(module, slot, replacement) {
-                                register_original(&fn_name, orig);
-                                patched_slots += 1;
+        while (*desc).Name != 0 {
+            let dll_name = from_ansi_ptr(base.add((*desc).Name as usize));
+            let lower = dll_name.to_ascii_lowercase();
+            if lower == "kernel32.dll" || lower == "advapi32.dll" || lower == "shlwapi.dll" {
+                let oft = (*desc).Anonymous.OriginalFirstThunk;
+                let ft = (*desc).FirstThunk;
+                // Names live in OriginalFirstThunk (INT). Never fall back to FirstThunk
+                // when OriginalFirstThunk == 0 (resolved VAs, not RVAs).
+                if oft == 0 || ft == 0 {
+                    log_line(
+                        "iat-hook",
+                        "PatchModuleImports",
+                        "info",
+                        &format!("{mod_base_name}!{dll_name}"),
+                        "OriginalFirstThunk or FirstThunk missing (not found); skipped",
+                    );
+                } else {
+                    let names = base.add(oft as usize) as *const IMAGE_THUNK_DATA64;
+                    let iat = base.add(ft as usize) as *mut IMAGE_THUNK_DATA64;
+                    let mut i = 0usize;
+                    loop {
+                        let addr_of_data = (*names.add(i)).u1.AddressOfData;
+                        if addr_of_data == 0 {
+                            break;
+                        }
+                        if (addr_of_data & IMAGE_ORDINAL_FLAG64) == 0 {
+                            let by_name =
+                                base.add(addr_of_data as usize) as *const IMAGE_IMPORT_BY_NAME;
+                            let fn_name = from_ansi_ptr((*by_name).Name.as_ptr() as *const u8);
+                            if let Some(replacement) = replacement_for(&fn_name) {
+                                let slot = iat.add(i) as *mut *mut c_void;
+                                if let Some(orig) = patch_slot(module, slot, replacement) {
+                                    register_original(&fn_name, orig);
+                                    patched_slots += 1;
+                                }
                             }
                         }
+                        i += 1;
                     }
-                    i += 1;
                 }
             }
+            desc = desc.add(1);
         }
-        desc = desc.add(1);
-    }
 
-    if patched_slots > 0
-        && (equals_ci(&mod_base_name, "UnityPlayer.dll")
-            || equals_ci(&mod_base_name, "GameAssembly.dll")
-            || equals_ci(&mod_base_name, "Flight of the Swallow.exe"))
-    {
-        log_line(
-            "iat-hook",
-            "PatchModuleImports",
-            "info",
-            &mod_base_name,
-            &format!("patched_slots={patched_slots}"),
-        );
-    }
+        if patched_slots > 0
+            && (equals_ci(&mod_base_name, "UnityPlayer.dll")
+                || equals_ci(&mod_base_name, "GameAssembly.dll")
+                || equals_ci(&mod_base_name, "Flight of the Swallow.exe"))
+        {
+            log_line(
+                "iat-hook",
+                "PatchModuleImports",
+                "info",
+                &mod_base_name,
+                &format!("patched_slots={patched_slots}"),
+            );
+        }
 
-    if equals_ci(&mod_base_name, "GameAssembly.dll") {
-        patch_game_assembly_pinvoke_table(module as usize);
+        if equals_ci(&mod_base_name, "GameAssembly.dll") {
+            patch_game_assembly_pinvoke_table(module as usize);
+        }
     }
 }
 

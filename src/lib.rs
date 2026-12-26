@@ -2,7 +2,7 @@
 //! Flight of the Swallow (`Unity 2021.3.45f2`, IL2CPP x64).
 //!
 //! Built strictly as an `rlib` so a single unified host `cdylib` can compose
-//! `fots-modloader-sdk` + `portable-rs` + `profiler-rs` with a single `minhook` instance.
+//! `fots-sdk` + `portable-rs` + `profiler-rs` with a single `minhook` instance.
 
 pub mod hooks_file;
 pub mod hooks_registry;
@@ -21,22 +21,22 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 
-pub use log::{is_logging_enabled, set_logging_enabled, HookGuard, LastErrorGuard};
+pub use log::{HookGuard, LastErrorGuard, is_logging_enabled, set_logging_enabled};
 pub use migration::{
-    execute_migration, is_skip_check_present, scan_vanilla_traces, write_skip_check, FoundTrace,
-    MigrationAction, MigrationScan, TraceKind, SKIP_CHECK_FILENAME,
+    FoundTrace, MigrationAction, MigrationScan, SKIP_CHECK_FILENAME, TraceKind, execute_migration,
+    is_skip_check_present, scan_vanilla_traces, write_skip_check,
 };
 pub use migration_ui::{
-    render_migration_panel, show_migration_dialog_with_host, MigrationUiContext,
+    MigrationUiContext, render_migration_panel, show_migration_dialog_with_host,
 };
 pub use path::{
-    is_read_only_open_existing, is_write_intent, normalize_path, portable_root,
-    redirect_path_global as redirect_path, AllowEntry, PathMapper, PORTABLE_SUBDIRS,
+    AllowEntry, PORTABLE_SUBDIRS, PathMapper, is_read_only_open_existing, is_write_intent,
+    normalize_path, portable_root, redirect_path_global as redirect_path,
 };
 pub use registry::{
-    is_mk_ancestor_subkey, is_mk_registry_subkey, normalize_subkey, parse_sidecar,
-    registry_file_for_key, registry_file_for_key_in, sanitize_for_filename, serialize_sidecar,
-    RegistryEntry, VIRTUAL_HKEY_TAG,
+    RegistryEntry, VIRTUAL_HKEY_TAG, is_mk_ancestor_subkey, is_mk_registry_subkey,
+    normalize_subkey, parse_sidecar, registry_file_for_key, registry_file_for_key_in,
+    sanitize_for_filename, serialize_sidecar,
 };
 
 // State machine: 0 = idle, 1 = installing, 2 = installed, 3 = uninstalling.
@@ -266,7 +266,7 @@ pub fn on_unity_player_loaded(base: usize) {
 }
 
 /// Notify `portable-rs` that `UnityPlayer.dll` has loaded at `base`, installing inline
-/// hooks strictly through `fots-modloader`'s shared `HostApi::hooks` (never local `minhook`).
+/// hooks strictly through `fots-loader`'s shared `HostApi::hooks` (never local `minhook`).
 pub fn on_unity_player_loaded_via_host(base: usize, hooks: fots_modloader_abi::HookApi) {
     if base == 0 {
         return;

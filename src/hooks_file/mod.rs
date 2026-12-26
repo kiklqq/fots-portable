@@ -5,8 +5,8 @@ mod query;
 
 use crate::hooks_registry;
 use crate::log::{
-    format_hex_limited, from_ansi_ptr, in_hook, log_line, to_ansi_string, to_wide_nul, HookGuard,
-    LastErrorGuard,
+    HookGuard, LastErrorGuard, format_hex_limited, from_ansi_ptr, in_hook, log_line,
+    to_ansi_string, to_wide_nul,
 };
 use crate::path::{immediate_caller_is_unity, portable_root};
 use core::ffi::c_void;
@@ -19,11 +19,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     FINDEX_INFO_LEVELS, FINDEX_SEARCH_OPS, GET_FILEEX_INFO_LEVELS, WIN32_FIND_DATAA,
     WIN32_FIND_DATAW,
 };
-use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-};
 use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExW,
+};
 
 pub type FnCreateFileW = unsafe extern "system" fn(
     *const u16,
@@ -241,38 +241,40 @@ unsafe extern "system" fn hook_write_file(
     written: *mut u32,
     overlapped: *mut OVERLAPPED,
 ) -> BOOL {
-    let Some(orig) = load_fn::<FnWriteFile>(&ORIG_WRITE_FILE) else {
-        return FALSE;
-    };
-    let ok = orig(h_file, buffer, bytes, written, overlapped);
-    if !in_hook() {
-        let tracked_path = {
-            let map = write_handles().lock().unwrap_or_else(|e| e.into_inner());
-            map.get(&(h_file as usize)).cloned()
+    unsafe {
+        let Some(orig) = load_fn::<FnWriteFile>(&ORIG_WRITE_FILE) else {
+            return FALSE;
         };
-        if let Some(path) = tracked_path {
-            let _err_guard = LastErrorGuard::capture();
-            let n = if ok != 0 && !written.is_null() {
-                *written
-            } else {
-                bytes
+        let ok = orig(h_file, buffer, bytes, written, overlapped);
+        if !in_hook() {
+            let tracked_path = {
+                let map = write_handles().lock().unwrap_or_else(|e| e.into_inner());
+                map.get(&(h_file as usize)).cloned()
             };
-            let details = format!(
-                "ok={} bytes={} hex={}",
-                if ok != 0 { 1 } else { 0 },
-                n,
-                format_hex_limited(buffer as *const u8, n, 64)
-            );
-            log_line(
-                "iat-hook",
-                "WriteFile",
-                "write",
-                &to_ansi_string(&path),
-                &details,
-            );
+            if let Some(path) = tracked_path {
+                let _err_guard = LastErrorGuard::capture();
+                let n = if ok != 0 && !written.is_null() {
+                    *written
+                } else {
+                    bytes
+                };
+                let details = format!(
+                    "ok={} bytes={} hex={}",
+                    if ok != 0 { 1 } else { 0 },
+                    n,
+                    format_hex_limited(buffer as *const u8, n, 64)
+                );
+                log_line(
+                    "iat-hook",
+                    "WriteFile",
+                    "write",
+                    &to_ansi_string(&path),
+                    &details,
+                );
+            }
         }
+        ok
     }
-    ok
 }
 
 /// Pure helper implementing Win32 `GetTempPathW` buffer fill and return-length semantics.
@@ -284,106 +286,113 @@ pub(crate) unsafe fn write_temp_path_buffer(
     n_buffer_length: u32,
     buffer: *mut u16,
 ) -> u32 {
-    let with_slash = format!("{portable_root_str}\\Temp\\");
-    let wide = to_wide_nul(&with_slash);
-    let need = wide.len() as u32;
-    let len = need.saturating_sub(1);
-    if !buffer.is_null() && n_buffer_length >= need {
-        core::ptr::copy_nonoverlapping(wide.as_ptr(), buffer, wide.len());
-        len
-    } else {
-        need
+    unsafe {
+        let with_slash = format!("{portable_root_str}\\Temp\\");
+        let wide = to_wide_nul(&with_slash);
+        let need = wide.len() as u32;
+        let len = need.saturating_sub(1);
+        if !buffer.is_null() && n_buffer_length >= need {
+            core::ptr::copy_nonoverlapping(wide.as_ptr(), buffer, wide.len());
+            len
+        } else {
+            need
+        }
     }
 }
 
 unsafe extern "system" fn hook_get_temp_path_w(n_buffer_length: u32, buffer: *mut u16) -> u32 {
-    let Some(orig) = load_fn::<FnGetTempPathW>(&ORIG_GET_TEMP_PATH_W) else {
-        return 0;
-    };
-    if in_hook() {
-        return orig(n_buffer_length, buffer);
-    }
-    // Only Unity callers receive `<portableRoot>\Temp\`; other callers keep real `%TEMP%`.
-    if immediate_caller_is_unity(1) {
-        let _guard = HookGuard::enter();
-        if let Some(root) = portable_root() {
-            let dir_w = to_wide_nul(&format!("{root}\\Temp"));
-            if let Some(orig_mkdir) = orig_create_directory_w() {
-                orig_mkdir(dir_w.as_ptr(), core::ptr::null());
-            }
-            return write_temp_path_buffer(&root, n_buffer_length, buffer);
+    unsafe {
+        let Some(orig) = load_fn::<FnGetTempPathW>(&ORIG_GET_TEMP_PATH_W) else {
+            return 0;
+        };
+        if in_hook() {
+            return orig(n_buffer_length, buffer);
         }
+        // Only Unity callers receive `<portableRoot>\Temp\`; other callers keep real `%TEMP%`.
+        if immediate_caller_is_unity(1) {
+            let _guard = HookGuard::enter();
+            if let Some(root) = portable_root() {
+                let dir_w = to_wide_nul(&format!("{root}\\Temp"));
+                if let Some(orig_mkdir) = orig_create_directory_w() {
+                    orig_mkdir(dir_w.as_ptr(), core::ptr::null());
+                }
+                return write_temp_path_buffer(&root, n_buffer_length, buffer);
+            }
+        }
+        orig(n_buffer_length, buffer)
     }
-    orig(n_buffer_length, buffer)
 }
 
 unsafe extern "system" fn hook_get_proc_address(
     h_module: HMODULE,
     lp_proc_name: *const u8,
 ) -> FARPROC {
-    let orig = load_fn::<FnGetProcAddress>(&ORIG_GET_PROC_ADDRESS)?;
-    let real = orig(h_module, lp_proc_name);
-    let real_fn = real?;
-    if in_hook() || !crate::is_installed() || (lp_proc_name as usize) <= 0xFFFF {
-        return real;
-    }
-
-    let name = from_ansi_ptr(lp_proc_name);
-    let (hook, is_reg_hook) = if let Some(f) = file_replacement_for(&name) {
-        (f, false)
-    } else if let Some(r) = hooks_registry::registry_replacement_for(&name) {
-        (r, true)
-    } else {
-        return real;
-    };
-
-    let _guard = HookGuard::enter();
-    let _err_guard = LastErrorGuard::capture();
-
-    let k32 = MOD_KERNEL32.load(Ordering::Acquire);
-    let kbase = MOD_KERNELBASE.load(Ordering::Acquire);
-    let adv = MOD_ADVAPI32.load(Ordering::Acquire);
-    let shlw = MOD_SHLWAPI.load(Ordering::Acquire);
-
-    let matches_mod = |m: usize| -> bool {
-        if m == 0 {
-            return false;
+    unsafe {
+        let orig = load_fn::<FnGetProcAddress>(&ORIG_GET_PROC_ADDRESS)?;
+        let real = orig(h_module, lp_proc_name);
+        let real_fn = real?;
+        if in_hook() || !crate::is_installed() || (lp_proc_name as usize) <= 0xFFFF {
+            return real;
         }
-        if !is_reg_hook {
-            m == k32 || m == kbase
+
+        let name = from_ansi_ptr(lp_proc_name);
+        let (hook, is_reg_hook) = if let Some(f) = file_replacement_for(&name) {
+            (f, false)
+        } else if let Some(r) = hooks_registry::registry_replacement_for(&name) {
+            (r, true)
         } else {
-            m == adv || m == kbase || m == shlw
-        }
-    };
+            return real;
+        };
 
-    let mut ok_mod = matches_mod(h_module as usize);
-    if !ok_mod {
-        let mut target_mod: HMODULE = core::ptr::null_mut();
-        let ok = GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            (real_fn as usize) as *const u16,
-            &mut target_mod,
+        let _guard = HookGuard::enter();
+        let _err_guard = LastErrorGuard::capture();
+
+        let k32 = MOD_KERNEL32.load(Ordering::Acquire);
+        let kbase = MOD_KERNELBASE.load(Ordering::Acquire);
+        let adv = MOD_ADVAPI32.load(Ordering::Acquire);
+        let shlw = MOD_SHLWAPI.load(Ordering::Acquire);
+
+        let matches_mod = |m: usize| -> bool {
+            if m == 0 {
+                return false;
+            }
+            if !is_reg_hook {
+                m == k32 || m == kbase
+            } else {
+                m == adv || m == kbase || m == shlw
+            }
+        };
+
+        let mut ok_mod = matches_mod(h_module as usize);
+        if !ok_mod {
+            let mut target_mod: HMODULE = core::ptr::null_mut();
+            let ok = GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (real_fn as usize) as *const u16,
+                &mut target_mod,
+            );
+            if ok != 0 && !target_mod.is_null() {
+                ok_mod = matches_mod(target_mod as usize);
+            }
+        }
+        if !ok_mod {
+            return real;
+        }
+
+        log_line(
+            "iat-hook",
+            "GetProcAddress",
+            "pinvoke-redirect",
+            &name,
+            &format!(
+                "hMod=0x{:X} real=0x{:X} hook=0x{:X}",
+                h_module as usize, real_fn as usize, hook as usize
+            ),
         );
-        if ok != 0 && !target_mod.is_null() {
-            ok_mod = matches_mod(target_mod as usize);
-        }
+        Some(core::mem::transmute::<
+            *mut c_void,
+            unsafe extern "system" fn() -> isize,
+        >(hook))
     }
-    if !ok_mod {
-        return real;
-    }
-
-    log_line(
-        "iat-hook",
-        "GetProcAddress",
-        "pinvoke-redirect",
-        &name,
-        &format!(
-            "hMod=0x{:X} real=0x{:X} hook=0x{:X}",
-            h_module as usize, real_fn as usize, hook as usize
-        ),
-    );
-    Some(core::mem::transmute::<
-        *mut c_void,
-        unsafe extern "system" fn() -> isize,
-    >(hook))
 }

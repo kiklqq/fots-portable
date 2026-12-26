@@ -1,4 +1,4 @@
-//! Pre-launch vanilla data migration modal rendered via `fots-modloader`'s `HostApi::show_prelaunch_ui`
+//! Pre-launch vanilla data migration modal rendered via `fots-loader`'s `HostApi::show_prelaunch_ui`
 //! and `fots_modloader_abi::UiApi` (zero local `egui` / DX11 dependencies in `portable.dll`).
 
 use crate::log::log_line;
@@ -83,13 +83,15 @@ unsafe extern "C" fn draw_trace_header_row(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    if api.is_null() || user_data.is_null() {
-        return;
+    unsafe {
+        if api.is_null() || user_data.is_null() {
+            return;
+        }
+        let api_ref = &*api;
+        let row = &*(user_data as *const TraceRowData<'_>);
+        (api_ref.colored_label)(ui, 225, 232, 245, row.label.as_ptr());
+        (api_ref.colored_label)(ui, 125, 195, 255, row.summary.as_ptr());
     }
-    let api_ref = &*api;
-    let row = &*(user_data as *const TraceRowData<'_>);
-    (api_ref.colored_label)(ui, 225, 232, 245, row.label.as_ptr());
-    (api_ref.colored_label)(ui, 125, 195, 255, row.summary.as_ptr());
 }
 
 unsafe extern "C" fn draw_action_buttons_row(
@@ -97,26 +99,28 @@ unsafe extern "C" fn draw_action_buttons_row(
     api: *const UiApi,
     user_data: *mut c_void,
 ) {
-    if api.is_null() || user_data.is_null() {
-        return;
-    }
-    let api_ref = &*api;
-    let chosen = &mut *(user_data as *mut Option<MigrationAction>);
+    unsafe {
+        if api.is_null() || user_data.is_null() {
+            return;
+        }
+        let api_ref = &*api;
+        let chosen = &mut *(user_data as *mut Option<MigrationAction>);
 
-    if (api_ref.button)(ui, BTN_IMPORT_CSTR.as_ptr() as *const c_char) != 0 {
-        *chosen = Some(MigrationAction::Import);
-    }
-    if (api_ref.button)(ui, BTN_MOVE_CSTR.as_ptr() as *const c_char) != 0 {
-        *chosen = Some(MigrationAction::Move);
-    }
-    if (api_ref.button)(ui, BTN_CLEAR_CSTR.as_ptr() as *const c_char) != 0 {
-        *chosen = Some(MigrationAction::Clear);
-    }
-    if (api_ref.button)(ui, BTN_ASK_NEXT_CSTR.as_ptr() as *const c_char) != 0 {
-        *chosen = Some(MigrationAction::AskNextTime);
-    }
-    if (api_ref.button)(ui, BTN_DONT_ASK_CSTR.as_ptr() as *const c_char) != 0 {
-        *chosen = Some(MigrationAction::DontAsk);
+        if (api_ref.button)(ui, BTN_IMPORT_CSTR.as_ptr() as *const c_char) != 0 {
+            *chosen = Some(MigrationAction::Import);
+        }
+        if (api_ref.button)(ui, BTN_MOVE_CSTR.as_ptr() as *const c_char) != 0 {
+            *chosen = Some(MigrationAction::Move);
+        }
+        if (api_ref.button)(ui, BTN_CLEAR_CSTR.as_ptr() as *const c_char) != 0 {
+            *chosen = Some(MigrationAction::Clear);
+        }
+        if (api_ref.button)(ui, BTN_ASK_NEXT_CSTR.as_ptr() as *const c_char) != 0 {
+            *chosen = Some(MigrationAction::AskNextTime);
+        }
+        if (api_ref.button)(ui, BTN_DONT_ASK_CSTR.as_ptr() as *const c_char) != 0 {
+            *chosen = Some(MigrationAction::DontAsk);
+        }
     }
 }
 
@@ -132,62 +136,64 @@ pub unsafe fn render_migration_panel(
     api: &UiApi,
     ctx: &mut MigrationUiContext<'_>,
 ) -> u8 {
-    (api.heading)(ui, TITLE_CSTR.as_ptr() as *const c_char);
-    (api.colored_label)(ui, 198, 206, 218, INTRO_CSTR.as_ptr() as *const c_char);
-    (api.separator)(ui);
+    unsafe {
+        (api.heading)(ui, TITLE_CSTR.as_ptr() as *const c_char);
+        (api.colored_label)(ui, 198, 206, 218, INTRO_CSTR.as_ptr() as *const c_char);
+        (api.separator)(ui);
 
-    if ctx.scan.traces.is_empty() {
-        (api.colored_label)(ui, 150, 158, 170, NO_TRACES_CSTR.as_ptr() as *const c_char);
-    } else {
-        for trace in &ctx.scan.traces {
-            let label_c = to_cstring_sanitized(&trace.label);
-            let summary_c = to_cstring_sanitized(&format!("— {}", format_trace_summary(trace)));
-            let path_c = to_cstring_sanitized(&trace.path);
+        if ctx.scan.traces.is_empty() {
+            (api.colored_label)(ui, 150, 158, 170, NO_TRACES_CSTR.as_ptr() as *const c_char);
+        } else {
+            for trace in &ctx.scan.traces {
+                let label_c = to_cstring_sanitized(&trace.label);
+                let summary_c = to_cstring_sanitized(&format!("— {}", format_trace_summary(trace)));
+                let path_c = to_cstring_sanitized(&trace.path);
 
-            let row = TraceRowData {
-                label: &label_c,
-                summary: &summary_c,
-            };
-            (api.horizontal_begin)(
-                ui,
-                draw_trace_header_row,
-                (&row as *const TraceRowData<'_>) as *mut c_void,
-            );
-            (api.colored_label)(ui, 156, 166, 182, path_c.as_ptr());
+                let row = TraceRowData {
+                    label: &label_c,
+                    summary: &summary_c,
+                };
+                (api.horizontal_begin)(
+                    ui,
+                    draw_trace_header_row,
+                    (&row as *const TraceRowData<'_>) as *mut c_void,
+                );
+                (api.colored_label)(ui, 156, 166, 182, path_c.as_ptr());
+            }
         }
+
+        (api.separator)(ui);
+        (api.colored_label)(
+            ui,
+            162,
+            170,
+            184,
+            LEGEND_IMPORT_CSTR.as_ptr() as *const c_char,
+        );
+        (api.colored_label)(
+            ui,
+            162,
+            170,
+            184,
+            LEGEND_MOVE_CSTR.as_ptr() as *const c_char,
+        );
+        (api.colored_label)(
+            ui,
+            162,
+            170,
+            184,
+            LEGEND_CLEAR_CSTR.as_ptr() as *const c_char,
+        );
+        (api.separator)(ui);
+
+        (api.horizontal_begin)(
+            ui,
+            draw_action_buttons_row,
+            (&mut ctx.chosen as *mut Option<MigrationAction>) as *mut c_void,
+        );
+
+        u8::from(ctx.chosen.is_some())
     }
-
-    (api.separator)(ui);
-    (api.colored_label)(
-        ui,
-        162,
-        170,
-        184,
-        LEGEND_IMPORT_CSTR.as_ptr() as *const c_char,
-    );
-    (api.colored_label)(
-        ui,
-        162,
-        170,
-        184,
-        LEGEND_MOVE_CSTR.as_ptr() as *const c_char,
-    );
-    (api.colored_label)(
-        ui,
-        162,
-        170,
-        184,
-        LEGEND_CLEAR_CSTR.as_ptr() as *const c_char,
-    );
-    (api.separator)(ui);
-
-    (api.horizontal_begin)(
-        ui,
-        draw_action_buttons_row,
-        (&mut ctx.chosen as *mut Option<MigrationAction>) as *mut c_void,
-    );
-
-    u8::from(ctx.chosen.is_some())
 }
 
 unsafe extern "C" fn migration_draw_cb(
@@ -195,13 +201,15 @@ unsafe extern "C" fn migration_draw_cb(
     api: *const UiApi,
     user_data: *mut c_void,
 ) -> u8 {
-    guard_ffi("migration_draw_cb", 0, || {
-        if api.is_null() || user_data.is_null() {
-            return 0;
-        }
-        let ctx = &mut *(user_data as *mut MigrationUiContext<'_>);
-        render_migration_panel(ui, &*api, ctx)
-    })
+    unsafe {
+        guard_ffi("migration_draw_cb", 0, || {
+            if api.is_null() || user_data.is_null() {
+                return 0;
+            }
+            let ctx = &mut *(user_data as *mut MigrationUiContext<'_>);
+            render_migration_panel(ui, &*api, ctx)
+        })
+    }
 }
 
 /// Display the pre-launch migration modal via `host.show_prelaunch_ui` and block until the user
@@ -269,21 +277,27 @@ mod tests {
     }
 
     unsafe fn mock_cstr(ptr: *const c_char) -> String {
-        if ptr.is_null() {
-            String::new()
-        } else {
-            CStr::from_ptr(ptr).to_string_lossy().into_owned()
+        unsafe {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(ptr).to_string_lossy().into_owned()
+            }
         }
     }
 
     unsafe extern "C" fn mock_heading(ui: *mut c_void, text: *const c_char) {
-        let state = &mut *(ui as *mut MockUiState);
-        state.headings.push(mock_cstr(text));
+        unsafe {
+            let state = &mut *(ui as *mut MockUiState);
+            state.headings.push(mock_cstr(text));
+        }
     }
 
     unsafe extern "C" fn mock_label(ui: *mut c_void, text: *const c_char) {
-        let state = &mut *(ui as *mut MockUiState);
-        state.labels.push(mock_cstr(text));
+        unsafe {
+            let state = &mut *(ui as *mut MockUiState);
+            state.labels.push(mock_cstr(text));
+        }
     }
 
     unsafe extern "C" fn mock_colored_label(
@@ -293,21 +307,27 @@ mod tests {
         _b: u8,
         text: *const c_char,
     ) {
-        let state = &mut *(ui as *mut MockUiState);
-        state.labels.push(mock_cstr(text));
+        unsafe {
+            let state = &mut *(ui as *mut MockUiState);
+            state.labels.push(mock_cstr(text));
+        }
     }
 
     unsafe extern "C" fn mock_separator(ui: *mut c_void) {
-        let state = &mut *(ui as *mut MockUiState);
-        state.separators += 1;
+        unsafe {
+            let state = &mut *(ui as *mut MockUiState);
+            state.separators += 1;
+        }
     }
 
     unsafe extern "C" fn mock_button(ui: *mut c_void, text: *const c_char) -> u8 {
-        let state = &mut *(ui as *mut MockUiState);
-        let label = mock_cstr(text);
-        let clicked = state.click_button == Some(label.as_str());
-        state.buttons.push(label);
-        u8::from(clicked)
+        unsafe {
+            let state = &mut *(ui as *mut MockUiState);
+            let label = mock_cstr(text);
+            let clicked = state.click_button == Some(label.as_str());
+            state.buttons.push(label);
+            u8::from(clicked)
+        }
     }
 
     unsafe extern "C" fn mock_checkbox(
@@ -369,7 +389,9 @@ mod tests {
         cb: UiChildFn,
         user_data: *mut c_void,
     ) {
-        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+        unsafe {
+            cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+        }
     }
 
     unsafe extern "C" fn mock_collapsing(
@@ -379,7 +401,9 @@ mod tests {
         cb: UiChildFn,
         user_data: *mut c_void,
     ) {
-        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+        unsafe {
+            cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+        }
     }
 
     unsafe extern "C" fn mock_zero_ms() -> f32 {
@@ -422,8 +446,10 @@ mod tests {
         cb: fots_modloader_abi::UiColumnFn,
         ud: *mut c_void,
     ) {
-        for idx in 0..count {
-            cb(ui, &MOCK_UI_API, idx, ud);
+        unsafe {
+            for idx in 0..count {
+                cb(ui, &MOCK_UI_API, idx, ud);
+            }
         }
     }
 
@@ -432,7 +458,9 @@ mod tests {
         cb: fots_modloader_abi::UiChildFn,
         ud: *mut c_void,
     ) {
-        cb(ui, &MOCK_UI_API, ud);
+        unsafe {
+            cb(ui, &MOCK_UI_API, ud);
+        }
     }
 
     static MOCK_UI_API: UiApi = UiApi {
@@ -513,15 +541,19 @@ mod tests {
             vec!["Import", "Move", "Clear", "Ask next time", "Don't ask"]
         );
         assert!(ui_state.separators >= 3);
-        assert!(ui_state
-            .labels
-            .iter()
-            .any(|l| l.contains("Registry (HKCU PlayerPrefs)")));
+        assert!(
+            ui_state
+                .labels
+                .iter()
+                .any(|l| l.contains("Registry (HKCU PlayerPrefs)"))
+        );
         assert!(ui_state.labels.iter().any(|l| l.contains("48.0 KB")));
-        assert!(ui_state
-            .labels
-            .iter()
-            .any(|l| l.contains(r"HKCU\Software\MK\Flight of the Swallow")));
+        assert!(
+            ui_state
+                .labels
+                .iter()
+                .any(|l| l.contains(r"HKCU\Software\MK\Flight of the Swallow"))
+        );
     }
 
     #[test]

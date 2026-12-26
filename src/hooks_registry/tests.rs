@@ -8,7 +8,7 @@ use super::values::{
     hook_reg_set_value_ex_w,
 };
 use crate::log::{set_logging_enabled, to_wide_nul};
-use crate::path::{set_global_mapper, PathMapper};
+use crate::path::{PathMapper, set_global_mapper};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,

@@ -1,8 +1,8 @@
 //! Pre-hook raw Win32 registry and filesystem scanning for vanilla game traces.
 
 use super::{
-    vanilla_local_low_game_dir, vanilla_my_games_dir, FoundTrace, MigrationScan, TraceKind,
-    VANILLA_APPDATALOW_SUBKEY, VANILLA_HKCU_SUBKEY,
+    FoundTrace, MigrationScan, TraceKind, VANILLA_APPDATALOW_SUBKEY, VANILLA_HKCU_SUBKEY,
+    vanilla_local_low_game_dir, vanilla_my_games_dir,
 };
 use crate::log::{log_line, to_wide_nul};
 use crate::path::PathMapper;
@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
 };
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW,
 };
 
 /// Enumerate all registry values under `HKCU\<subkey>` using raw Win32 APIs.
@@ -236,17 +236,17 @@ pub fn scan_vanilla_directories_into(mapper: &PathMapper, scan: &mut MigrationSc
         ),
     ];
     for (dir_opt, kind, label) in candidates {
-        if let Some(dir) = dir_opt {
-            if dir.is_dir() {
-                let (item_count, total_bytes) = scan_directory_stats(&dir);
-                scan.traces.push(FoundTrace {
-                    kind,
-                    label: label.to_string(),
-                    path: dir.to_string_lossy().into_owned(),
-                    item_count,
-                    total_bytes,
-                });
-            }
+        if let Some(dir) = dir_opt
+            && dir.is_dir()
+        {
+            let (item_count, total_bytes) = scan_directory_stats(&dir);
+            scan.traces.push(FoundTrace {
+                kind,
+                label: label.to_string(),
+                path: dir.to_string_lossy().into_owned(),
+                item_count,
+                total_bytes,
+            });
         }
     }
 }

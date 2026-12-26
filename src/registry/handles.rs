@@ -158,11 +158,12 @@ pub fn clear_all_key_handles() {
     let mut table = handle_table().lock().unwrap_or_else(|e| e.into_inner());
     let orig_close = hooks_registry::orig_reg_close_key();
     for info in table.handles.values() {
-        if info.is_virtual && info.real_handle != 0 {
-            if let Some(close_fn) = orig_close {
-                unsafe {
-                    close_fn(info.real_handle as HKEY);
-                }
+        if info.is_virtual
+            && info.real_handle != 0
+            && let Some(close_fn) = orig_close
+        {
+            unsafe {
+                close_fn(info.real_handle as HKEY);
             }
         }
     }

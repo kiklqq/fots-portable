@@ -2,9 +2,8 @@
 
 use super::{contains_ci, normalize_path};
 use crate::hooks_file;
-use crate::log::{from_wide_ptr, to_wide_nul, LastErrorGuard};
+use crate::log::{LastErrorGuard, from_wide_ptr, to_wide_nul};
 use core::ffi::c_void;
-use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, GetFileAttributesW, GetTempPathW, INVALID_FILE_ATTRIBUTES,
@@ -12,10 +11,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW,
 };
 use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+use windows_sys::core::GUID;
 
 pub(super) fn current_exe_dir() -> Result<String, String> {
     let mut exe_buf = [0u16; MAX_PATH as usize];

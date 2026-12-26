@@ -209,10 +209,10 @@ pub fn is_logged_file_path(path: &str) -> bool {
     if path.is_empty() {
         return false;
     }
-    if let Some(root) = portable_root() {
-        if is_under(path, &root) {
-            return true;
-        }
+    if let Some(root) = portable_root()
+        && is_under(path, &root)
+    {
+        return true;
     }
     contains_ci(path, "config.cfg")
         || contains_ci(path, ".sav")
@@ -346,11 +346,12 @@ impl PathMapper {
                 ));
             }
         }
-        if let Some(temp_root) = &self.temp_dir {
-            if is_under(&path, temp_root) && is_unity_temp_path(&path, caller_is_unity) {
-                let rel = relative_under(&path, temp_root);
-                return Some(join_portable_category(&self.portable_root, "Temp", &rel));
-            }
+        if let Some(temp_root) = &self.temp_dir
+            && is_under(&path, temp_root)
+            && is_unity_temp_path(&path, caller_is_unity)
+        {
+            let rel = relative_under(&path, temp_root);
+            return Some(join_portable_category(&self.portable_root, "Temp", &rel));
         }
         None
     }

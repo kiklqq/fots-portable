@@ -1,14 +1,14 @@
-//! `fots-modloader-abi` plugin exports for standalone `Mods\portable.dll`.
+//! `fots-abi` plugin exports for standalone `Mods\portable.dll`.
 //!
 //! Resolves its own portable data root via `fots_modloader_sdk::current_mod_data_dir()`
 //! (`Mods\data\<dll_stem>\`) and log file via `fots_modloader_sdk::current_mod_log_file(Some("portable.log"))`
 //! (`Mods\logs\<dll_stem>\portable.log`), and routes all inline `UnityPlayer.dll` hooks
-//! strictly through `(*host).hooks` (`fots-modloader`'s single shared `minhook` instance).
+//! strictly through `(*host).hooks` (`fots-loader`'s single shared `minhook` instance).
 
 use core::ffi::{c_char, c_void};
 use fots_modloader_abi::{
-    HostApi, PluginCallbacks, PluginInfo, FOTS_ABI_VERSION, LOG_ERROR, LOG_INFO,
-    PLUGIN_FLAG_EARLY_INIT,
+    FOTS_ABI_VERSION, HostApi, LOG_ERROR, LOG_INFO, PLUGIN_FLAG_EARLY_INIT, PluginCallbacks,
+    PluginInfo,
 };
 use fots_modloader_sdk::HostLog;
 use std::sync::{Mutex, OnceLock};
@@ -60,54 +60,56 @@ unsafe extern "C" fn cb_on_game_assembly_loaded(base: usize, _user_data: *mut c_
     crate::on_game_assembly_loaded(base);
 }
 
-/// Return static plugin metadata for `fots-modloader`.
+/// Return static plugin metadata for `fots-loader`.
 ///
 /// # Safety
 /// Returns a pointer to a static immutable `PluginInfo` valid for the lifetime of the DLL.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fots_plugin_info() -> *const PluginInfo {
     &PLUGIN_INFO
 }
 
-/// Phase 0 (pre-Unity) initialization invoked by `fots-modloader` before `UnityMain`.
+/// Phase 0 (pre-Unity) initialization invoked by `fots-loader` before `UnityMain`.
 ///
 /// Returns `0` on success, non-zero on error.
 ///
 /// # Safety
 /// `host` must be null or point to a valid [`HostApi`] matching [`FOTS_ABI_VERSION`]
 /// whose function pointers remain valid until [`fots_plugin_shutdown`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fots_plugin_early_init(host: *const HostApi) -> i32 {
-    if host.is_null() {
-        return -1;
-    }
-    let host_ref = &*host;
-    if host_ref.abi_version != FOTS_ABI_VERSION {
-        return -2;
-    }
-
-    {
-        let mut guard = host_store().lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(HostHolder(*host_ref));
-    }
-    HOST_LOG.attach(host_ref.log);
-
-    let mod_dir = match fots_modloader_sdk::current_mod_data_dir() {
-        Ok(dir) => dir,
-        Err(e) => {
-            host_log(LOG_ERROR, &format!("current_mod_data_dir failed: {e}"));
-            return -3;
+    unsafe {
+        if host.is_null() {
+            return -1;
         }
-    };
+        let host_ref = &*host;
+        if host_ref.abi_version != FOTS_ABI_VERSION {
+            return -2;
+        }
 
-    if let Ok(log_file) = fots_modloader_sdk::current_mod_log_file(None) {
-        let _ = fots_modloader_sdk::prepare_log_file(
-            &log_file,
-            fots_modloader_sdk::LogRotation::LatestOnly,
-        );
-        crate::log::set_log_file_path(Some(log_file.clone()));
-        if !host_ref.mods_dir.is_null() {
-            if let Ok(mods_s) = core::ffi::CStr::from_ptr(host_ref.mods_dir).to_str() {
+        {
+            let mut guard = host_store().lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(HostHolder(*host_ref));
+        }
+        HOST_LOG.attach(host_ref.log);
+
+        let mod_dir = match fots_modloader_sdk::current_mod_data_dir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                host_log(LOG_ERROR, &format!("current_mod_data_dir failed: {e}"));
+                return -3;
+            }
+        };
+
+        if let Ok(log_file) = fots_modloader_sdk::current_mod_log_file(None) {
+            let _ = fots_modloader_sdk::prepare_log_file(
+                &log_file,
+                fots_modloader_sdk::LogRotation::LatestOnly,
+            );
+            crate::log::set_log_file_path(Some(log_file.clone()));
+            if !host_ref.mods_dir.is_null()
+                && let Ok(mods_s) = core::ffi::CStr::from_ptr(host_ref.mods_dir).to_str()
+            {
                 let sdk_cfg =
                     fots_modloader_sdk::load_or_create_sdk_config(std::path::Path::new(mods_s));
                 let lvl = sdk_cfg
@@ -121,51 +123,51 @@ pub unsafe extern "C" fn fots_plugin_early_init(host: *const HostApi) -> i32 {
                 );
                 crate::log::set_verbose_io_logging(verbose);
             }
+            host_log(
+                LOG_INFO,
+                &format!("portable log routed to {}", log_file.display()),
+            );
         }
+
         host_log(
             LOG_INFO,
-            &format!("portable log routed to {}", log_file.display()),
+            &format!("portable root resolved to {}", mod_dir.display()),
         );
+
+        if let Err(e) = crate::install_early_at_with_host(mod_dir, Some(host_ref)) {
+            host_log(LOG_ERROR, &format!("install_early_at failed: {e}"));
+            return -4;
+        }
+
+        let callbacks = PluginCallbacks {
+            user_data: core::ptr::null_mut(),
+            on_dll_loaded_sync: Some(cb_on_dll_loaded_sync),
+            on_unity_player_loaded: Some(cb_on_unity_player_loaded),
+            on_game_assembly_loaded: Some(cb_on_game_assembly_loaded),
+            ..PluginCallbacks::default()
+        };
+        let _ = (host_ref.register_callbacks)(&callbacks);
+
+        // If UnityPlayer.dll / GameAssembly.dll are already mapped, wire them immediately via host.
+        let unity_base = (host_ref.unity_player_base)();
+        if unity_base != 0 {
+            crate::on_unity_player_loaded_via_host(unity_base, host_ref.hooks);
+        }
+        let ga_base = (host_ref.game_assembly_base)();
+        if ga_base != 0 {
+            crate::on_game_assembly_loaded(ga_base);
+        }
+
+        0
     }
-
-    host_log(
-        LOG_INFO,
-        &format!("portable root resolved to {}", mod_dir.display()),
-    );
-
-    if let Err(e) = crate::install_early_at_with_host(mod_dir, Some(host_ref)) {
-        host_log(LOG_ERROR, &format!("install_early_at failed: {e}"));
-        return -4;
-    }
-
-    let callbacks = PluginCallbacks {
-        user_data: core::ptr::null_mut(),
-        on_dll_loaded_sync: Some(cb_on_dll_loaded_sync),
-        on_unity_player_loaded: Some(cb_on_unity_player_loaded),
-        on_game_assembly_loaded: Some(cb_on_game_assembly_loaded),
-        ..PluginCallbacks::default()
-    };
-    let _ = (host_ref.register_callbacks)(&callbacks);
-
-    // If UnityPlayer.dll / GameAssembly.dll are already mapped, wire them immediately via host.
-    let unity_base = (host_ref.unity_player_base)();
-    if unity_base != 0 {
-        crate::on_unity_player_loaded_via_host(unity_base, host_ref.hooks);
-    }
-    let ga_base = (host_ref.game_assembly_base)();
-    if ga_base != 0 {
-        crate::on_game_assembly_loaded(ga_base);
-    }
-
-    0
 }
 
-/// Clean shutdown invoked by `fots-modloader` during unload / exit.
+/// Clean shutdown invoked by `fots-loader` during unload / exit.
 ///
 /// # Safety
 /// Must be called from a normal thread (never under the Windows Loader Lock) after
 /// [`fots_plugin_early_init`] has returned.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fots_plugin_shutdown() {
     crate::uninstall();
     HOST_LOG.detach();

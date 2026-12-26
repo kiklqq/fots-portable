@@ -53,25 +53,27 @@ unsafe extern "system" fn hook_key_builder(
     r8: *mut c_void,
     r9: *mut c_void,
 ) -> *mut c_void {
-    let tramp_addr = TRAMP_KEY_BUILDER.load(Ordering::Acquire);
-    if tramp_addr == 0 {
-        return core::ptr::null_mut();
+    unsafe {
+        let tramp_addr = TRAMP_KEY_BUILDER.load(Ordering::Acquire);
+        if tramp_addr == 0 {
+            return core::ptr::null_mut();
+        }
+        let _ctx = KeyBuilderContextGuard::enter();
+        let create_flag = (rcx as usize) & 0xFF;
+        let tramp: FnKeyBuilder = core::mem::transmute(tramp_addr);
+        let result = tramp(rcx, rdx, r8, r9);
+        log_line(
+            "native-inline",
+            "UnityPlayer!0x6a0210(KeyBuilder)",
+            if create_flag != 0 { "write" } else { "read" },
+            "HKCU\\Software\\MK\\Flight of the Swallow",
+            &format!(
+                "cl={create_flag} ret=0x{:X} source=sidecar virtual=1",
+                result as usize
+            ),
+        );
+        result
     }
-    let _ctx = KeyBuilderContextGuard::enter();
-    let create_flag = (rcx as usize) & 0xFF;
-    let tramp: FnKeyBuilder = core::mem::transmute(tramp_addr);
-    let result = tramp(rcx, rdx, r8, r9);
-    log_line(
-        "native-inline",
-        "UnityPlayer!0x6a0210(KeyBuilder)",
-        if create_flag != 0 { "write" } else { "read" },
-        "HKCU\\Software\\MK\\Flight of the Swallow",
-        &format!(
-            "cl={create_flag} ret=0x{:X} source=sidecar virtual=1",
-            result as usize
-        ),
-    );
-    result
 }
 
 unsafe extern "system" fn hook_set_value_a_wrapper(
@@ -82,71 +84,75 @@ unsafe extern "system" fn hook_set_value_a_wrapper(
     a5: *mut c_void,
     a6: *mut c_void,
 ) -> u8 {
-    let tramp_addr = TRAMP_SET_VALUE_A_WRAPPER.load(Ordering::Acquire);
-    if tramp_addr == 0 {
-        return 0;
+    unsafe {
+        let tramp_addr = TRAMP_SET_VALUE_A_WRAPPER.load(Ordering::Acquire);
+        if tramp_addr == 0 {
+            return 0;
+        }
+        let tramp: FnSetValueAWrapper = core::mem::transmute(tramp_addr);
+        let ok = tramp(a1, a2, a3, a4, a5, a6);
+        log_line(
+            "native-inline",
+            "UnityPlayer!0x6a51c0(RegSetValueExA_wrapper)",
+            "write",
+            "HKCU\\Software\\MK\\Flight of the Swallow",
+            &format!(
+                "rcx=0x{:X} rdx=0x{:X} r8=0x{:X} r9=0x{:X} ret={} source=sidecar virtual=1",
+                a1 as usize,
+                a2 as usize,
+                a3 as usize,
+                a4 as usize,
+                if ok != 0 { 1 } else { 0 }
+            ),
+        );
+        ok
     }
-    let tramp: FnSetValueAWrapper = core::mem::transmute(tramp_addr);
-    let ok = tramp(a1, a2, a3, a4, a5, a6);
-    log_line(
-        "native-inline",
-        "UnityPlayer!0x6a51c0(RegSetValueExA_wrapper)",
-        "write",
-        "HKCU\\Software\\MK\\Flight of the Swallow",
-        &format!(
-            "rcx=0x{:X} rdx=0x{:X} r8=0x{:X} r9=0x{:X} ret={} source=sidecar virtual=1",
-            a1 as usize,
-            a2 as usize,
-            a3 as usize,
-            a4 as usize,
-            if ok != 0 { 1 } else { 0 }
-        ),
-    );
-    ok
 }
 
 /// Validate PE64 headers and exact prologues for `0x6a0210` and `0x6a51c0`.
 unsafe fn validate_unity_prologues(unity_base: usize) -> Option<(*mut c_void, *mut c_void)> {
-    let base = unity_base as *const u8;
-    let nt = pe64_nt_headers(base)?;
-    if (nt.OptionalHeader.SizeOfImage as usize) <= RVA_SET_VALUE_A_WRAPPER + 18 {
-        return None;
-    }
+    unsafe {
+        let base = unity_base as *const u8;
+        let nt = pe64_nt_headers(base)?;
+        if (nt.OptionalHeader.SizeOfImage as usize) <= RVA_SET_VALUE_A_WRAPPER + 18 {
+            return None;
+        }
 
-    let key_builder_ptr = base.add(RVA_KEY_BUILDER);
-    let set_value_a_ptr = base.add(RVA_SET_VALUE_A_WRAPPER);
+        let key_builder_ptr = base.add(RVA_KEY_BUILDER);
+        let set_value_a_ptr = base.add(RVA_SET_VALUE_A_WRAPPER);
 
-    let actual_kb = core::slice::from_raw_parts(key_builder_ptr, PROLOGUE_KEY_BUILDER.len());
-    if actual_kb != PROLOGUE_KEY_BUILDER {
-        log_line(
-            "native-inline",
-            "InstallUnityPlayerInlineHooks",
-            "info",
-            "UnityPlayer!0x6a0210",
-            "prologue mismatch; skipped",
-        );
-        return None;
-    }
-    let actual_sv = core::slice::from_raw_parts(set_value_a_ptr, PROLOGUE_SET_VALUE_A.len());
-    if actual_sv != PROLOGUE_SET_VALUE_A {
-        log_line(
-            "native-inline",
-            "InstallUnityPlayerInlineHooks",
-            "info",
-            "UnityPlayer!0x6a51c0",
-            "prologue mismatch; skipped",
-        );
-        return None;
-    }
+        let actual_kb = core::slice::from_raw_parts(key_builder_ptr, PROLOGUE_KEY_BUILDER.len());
+        if actual_kb != PROLOGUE_KEY_BUILDER {
+            log_line(
+                "native-inline",
+                "InstallUnityPlayerInlineHooks",
+                "info",
+                "UnityPlayer!0x6a0210",
+                "prologue mismatch; skipped",
+            );
+            return None;
+        }
+        let actual_sv = core::slice::from_raw_parts(set_value_a_ptr, PROLOGUE_SET_VALUE_A.len());
+        if actual_sv != PROLOGUE_SET_VALUE_A {
+            log_line(
+                "native-inline",
+                "InstallUnityPlayerInlineHooks",
+                "info",
+                "UnityPlayer!0x6a51c0",
+                "prologue mismatch; skipped",
+            );
+            return None;
+        }
 
-    Some((
-        key_builder_ptr as *mut c_void,
-        set_value_a_ptr as *mut c_void,
-    ))
+        Some((
+            key_builder_ptr as *mut c_void,
+            set_value_a_ptr as *mut c_void,
+        ))
+    }
 }
 
 /// Validate PE64 image headers and prologues, then install `UnityPlayer.dll` MinHook detours
-/// at RVA `0x6a0210` and `0x6a51c0` using `fots-modloader`'s single host `HookApi`.
+/// at RVA `0x6a0210` and `0x6a51c0` using `fots-loader`'s single host `HookApi`.
 ///
 /// Used when `portable-rs` runs as a standalone `Mods\portable.dll` plugin so it NEVER
 /// initializes a duplicate local `minhook` instance.

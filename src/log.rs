@@ -9,12 +9,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, SetLastError, INVALID_HANDLE_VALUE, MAX_PATH, SYSTEMTIME,
+    CloseHandle, GetLastError, INVALID_HANDLE_VALUE, MAX_PATH, SYSTEMTIME, SetLastError,
 };
-use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_ACP};
+use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToMultiByte};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, CreateFileW, FlushFileBuffers, WriteFile, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS,
+    CreateDirectoryW, CreateFileW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FlushFileBuffers, OPEN_ALWAYS, WriteFile,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -132,15 +132,17 @@ pub use fots_modloader_sdk::win_str::wide_nul as to_wide_nul;
 /// # Safety
 /// If non-null, `ptr` must point to a valid NUL-terminated UTF-16 string.
 pub unsafe fn from_wide_ptr(ptr: *const u16) -> String {
-    if ptr.is_null() {
-        return String::new();
+    unsafe {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let slice = core::slice::from_raw_parts(ptr, len);
+        String::from_utf16_lossy(slice)
     }
-    let mut len = 0usize;
-    while *ptr.add(len) != 0 {
-        len += 1;
-    }
-    let slice = core::slice::from_raw_parts(ptr, len);
-    String::from_utf16_lossy(slice)
 }
 
 /// Decode a NUL-terminated ANSI (`CP_ACP`) pointer into a Rust `String`.
@@ -148,23 +150,25 @@ pub unsafe fn from_wide_ptr(ptr: *const u16) -> String {
 /// # Safety
 /// If non-null, `ptr` must point to a valid NUL-terminated ANSI string.
 pub unsafe fn from_ansi_ptr(ptr: *const u8) -> String {
-    if ptr.is_null() {
-        return String::new();
+    unsafe {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let n = MultiByteToWideChar(CP_ACP, 0, ptr, -1, core::ptr::null_mut(), 0);
+        if n <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; n as usize];
+        let written = MultiByteToWideChar(CP_ACP, 0, ptr, -1, buf.as_mut_ptr(), n);
+        if written <= 0 {
+            return String::new();
+        }
+        let mut len = written as usize;
+        if len > 0 && buf[len - 1] == 0 {
+            len -= 1;
+        }
+        String::from_utf16_lossy(&buf[..len])
     }
-    let n = MultiByteToWideChar(CP_ACP, 0, ptr, -1, core::ptr::null_mut(), 0);
-    if n <= 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; n as usize];
-    let written = MultiByteToWideChar(CP_ACP, 0, ptr, -1, buf.as_mut_ptr(), n);
-    if written <= 0 {
-        return String::new();
-    }
-    let mut len = written as usize;
-    if len > 0 && buf[len - 1] == 0 {
-        len -= 1;
-    }
-    String::from_utf16_lossy(&buf[..len])
 }
 
 /// Convert a Rust string into a NUL-terminated Windows `CP_ACP` byte vector.
@@ -257,16 +261,18 @@ fn decode_nibble(c: u8) -> Option<u8> {
 /// If `data` is non-null and `size > 0`, `data` must be valid for reads of at least
 /// `size.min(max_bytes)` bytes.
 pub unsafe fn format_hex_limited(data: *const u8, size: u32, max_bytes: u32) -> String {
-    if data.is_null() || size == 0 {
-        return String::new();
+    unsafe {
+        if data.is_null() || size == 0 {
+            return String::new();
+        }
+        let take = size.min(max_bytes) as usize;
+        let slice = core::slice::from_raw_parts(data, take);
+        let mut hex = hex_encode(slice);
+        if size > max_bytes {
+            hex.push_str("...");
+        }
+        hex
     }
-    let take = size.min(max_bytes) as usize;
-    let slice = core::slice::from_raw_parts(data, take);
-    let mut hex = hex_encode(slice);
-    if size > max_bytes {
-        hex.push_str("...");
-    }
-    hex
 }
 
 fn resolve_portable_root_for_log() -> Option<String> {

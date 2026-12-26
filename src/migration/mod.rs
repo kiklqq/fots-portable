@@ -12,12 +12,12 @@ mod tests;
 pub use scan::{enumerate_hkcu_values, scan_vanilla_directories_into, scan_vanilla_traces};
 
 use crate::log::to_wide_nul;
-use crate::path::{self, equals_ci, PathMapper};
+use crate::path::{self, PathMapper, equals_ci};
 use crate::registry::{self, RegistryEntry};
 use std::fs;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-use windows_sys::Win32::System::Registry::{RegDeleteKeyW, RegDeleteTreeW, HKEY_CURRENT_USER};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyW, RegDeleteTreeW};
 
 /// Marker filename stored at `<portable_root>\.skip-check` when the user chooses `Don't ask`.
 pub const SKIP_CHECK_FILENAME: &str = ".skip-check";
@@ -241,10 +241,10 @@ fn remove_vanilla_dir(target: &Path, clean_empty_parent: Option<&Path>) -> Resul
         fs::remove_dir_all(target)
             .map_err(|e| format!("failed to remove {}: {e}", target.display()))?;
     }
-    if let Some(parent) = clean_empty_parent {
-        if parent.is_dir() {
-            let _ = fs::remove_dir(parent);
-        }
+    if let Some(parent) = clean_empty_parent
+        && parent.is_dir()
+    {
+        let _ = fs::remove_dir(parent);
     }
     Ok(())
 }
@@ -300,16 +300,12 @@ where
                     Some(VANILLA_APPDATALOW_MK_PARENT),
                 )?;
             }
-            if has_my_games {
-                if let Some(src) = vanilla_my_games_dir(mapper) {
-                    remove_vanilla_dir(&src, None)?;
-                }
+            if has_my_games && let Some(src) = vanilla_my_games_dir(mapper) {
+                remove_vanilla_dir(&src, None)?;
             }
-            if has_local_low {
-                if let Some(src) = vanilla_local_low_game_dir(mapper) {
-                    let mk_parent = vanilla_local_low_mk_dir(mapper);
-                    remove_vanilla_dir(&src, mk_parent.as_deref())?;
-                }
+            if has_local_low && let Some(src) = vanilla_local_low_game_dir(mapper) {
+                let mk_parent = vanilla_local_low_mk_dir(mapper);
+                remove_vanilla_dir(&src, mk_parent.as_deref())?;
             }
             Ok("cleared vanilla traces".to_string())
         }
@@ -350,31 +346,27 @@ where
                 }
             }
 
-            if has_my_games {
-                if let Some(src) = vanilla_my_games_dir(mapper) {
-                    let dst = portable_root_path.join("MyGames");
-                    let (f, b) = copy_dir_verified(&src, &dst)?;
-                    files_copied += f;
-                    bytes_copied += b;
-                    if delete_sources {
-                        remove_vanilla_dir(&src, None)?;
-                    }
+            if has_my_games && let Some(src) = vanilla_my_games_dir(mapper) {
+                let dst = portable_root_path.join("MyGames");
+                let (f, b) = copy_dir_verified(&src, &dst)?;
+                files_copied += f;
+                bytes_copied += b;
+                if delete_sources {
+                    remove_vanilla_dir(&src, None)?;
                 }
             }
 
-            if has_local_low {
-                if let Some(src) = vanilla_local_low_game_dir(mapper) {
-                    let dst = portable_root_path
-                        .join("AppDataLocalLow")
-                        .join("MK")
-                        .join("Flight of the Swallow");
-                    let (f, b) = copy_dir_verified(&src, &dst)?;
-                    files_copied += f;
-                    bytes_copied += b;
-                    if delete_sources {
-                        let mk_parent = vanilla_local_low_mk_dir(mapper);
-                        remove_vanilla_dir(&src, mk_parent.as_deref())?;
-                    }
+            if has_local_low && let Some(src) = vanilla_local_low_game_dir(mapper) {
+                let dst = portable_root_path
+                    .join("AppDataLocalLow")
+                    .join("MK")
+                    .join("Flight of the Swallow");
+                let (f, b) = copy_dir_verified(&src, &dst)?;
+                files_copied += f;
+                bytes_copied += b;
+                if delete_sources {
+                    let mk_parent = vanilla_local_low_mk_dir(mapper);
+                    remove_vanilla_dir(&src, mk_parent.as_deref())?;
                 }
             }
 
