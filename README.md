@@ -1,34 +1,30 @@
 # fots-portable
 
-Portable data redirection and Windows registry virtualization plugin (`portable.dll`) for **Flight of the Swallow**, built on [`fots-modloader`](https://github.com/kiklqq/fots-modloader).
+Makes **Flight of the Swallow** completely portable by keeping all saves, settings, and logs inside your game folder.
 
-> **Status:** Experimental prototype / proof of concept — not a production-grade project. Expect rough edges, bugs, and breaking changes.
->
-> **Compatibility:** Tested on **Flight of the Swallow v0.23**; no guarantee of compatibility with other game versions.
->
-> *Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*
+> **Compatibility:** Tested on **Flight of the Swallow v0.23** (Windows). No guarantee of compatibility with other game versions.
 
-## Installation
+## Install
 
-1. Install [`fots-modloader`](https://github.com/kiklqq/fots-modloader) ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` + `modloader.dll`) in your game root.
-2. Download `portable.dll` from the **[Latest Release](https://github.com/kiklqq/fots-portable/releases/latest)** and copy it into `<GameRoot>/Mods/portable.dll`.
-3. Launch `FotS_Modded.exe` — `portable.dll` initializes early (`load_order = -100`) before Unity opens saves or `PlayerPrefs`.
+1. Install **[`fots-modloader`](https://github.com/kiklqq/fots-modloader)** ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` and `modloader.dll`) into your game folder.
+2. Download `portable.dll` from the **[Latest Release](https://github.com/kiklqq/fots-portable/releases/latest)** and place it in `<GameFolder>/Mods/portable.dll`.
+3. Launch **`FotS_Modded.exe`** — everything activates automatically before the game reads any saves or settings.
 
-## Features & How It Works
+## Features
 
-- **Self-contained storage:** Redirects saves (`My Games\Flight of the Swallow`), Unity logs/caches (`AppData\LocalLow`, `AppData\Local`, `AppData\Roaming`), and temp files into `<GameRoot>/Mods/data/portable/` so nothing leaks into your Windows user profile.
-- **Zero-registry `PlayerPrefs`:** Virtualizes `HKCU\Software\MK\Flight of the Swallow` (20 Win32 registry IAT hooks + `UnityPlayer.dll` inline hooks via `fots-modloader`'s shared `HookApi`) into portable `.reg` sidecar files under `Mods/data/portable/registry/`.
-- **IL2CPP P/Invoke coverage:** Patches both Win32 IAT entries (21 `kernel32` file/directory hooks) and `GameAssembly.dll`'s static `kKernel32Functions` table so managed `System.IO` calls also stay inside the portable root.
-- **Pre-launch migration dialog:** Automatically detects existing vanilla saves or registry keys before hooks activate and offers a one-click Copy / Move / Ignore / Skip pre-launch UI (disable with `FOTS_NO_MIGRATION_UI=1`).
+- **Self-contained game folder:** Keeps saves, logs, caches, and temporary files inside `<GameFolder>/Mods/data/portable/` so nothing is written to `Documents`, `AppData`, or your Windows user profile.
+- **Portable game settings:** Stores in-game graphics, audio, and control settings as local files under `Mods/data/portable/registry/` instead of the Windows Registry — ideal for moving the game between PCs or running multiple independent copies.
+- **First-run migration helper:** If you already have existing vanilla saves or settings on your PC, a quick popup on launch lets you **Copy**, **Move**, **Ignore**, or **Skip** importing them into your portable folder (set `FOTS_NO_MIGRATION_UI=1` to skip the prompt).
 
 ## Building from Source
 
+Requires Rust (stable, `x86_64-pc-windows-msvc`):
+
 ```powershell
 cargo build --release
+# Output: target/release/portable.dll
 ```
 
-Output DLL: `target/release/portable.dll`.
+---
 
-## License
-
-MIT — Copyright (c) 2026 kiklqq.
+*Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*

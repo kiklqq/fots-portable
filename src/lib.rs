@@ -26,9 +26,7 @@ pub use migration::{
     FoundTrace, MigrationAction, MigrationScan, SKIP_CHECK_FILENAME, TraceKind, execute_migration,
     is_skip_check_present, scan_vanilla_traces, write_skip_check,
 };
-pub use migration_ui::{
-    MigrationUiContext, render_migration_panel, show_migration_dialog_with_host,
-};
+pub use migration_ui::{MigrationUiContext, render_migration_panel, show_migration_dialog};
 pub use path::{
     AllowEntry, PORTABLE_SUBDIRS, PathMapper, is_read_only_open_existing, is_write_intent,
     normalize_path, portable_root, redirect_path_global as redirect_path,
@@ -54,21 +52,21 @@ pub fn is_installed() -> bool {
 }
 
 /// Run the pre-launch vanilla data detection scan and, when traces are found,
-/// present the host's standalone DX11 `egui` migration dialog via `HostApi::show_prelaunch_ui`
+/// present the host's standalone DX11 `egui` migration dialog via `PluginContext::show_prelaunch_ui`
 /// and execute the selected action.
 ///
 /// Skips scanning and UI when `<portable_root>\.skip-check` exists or when
 /// `FOTS_NO_MIGRATION_UI=1` is set in the environment. Must be called BEFORE
 /// IAT/inline hooks are installed so it observes the real vanilla system locations.
-pub fn run_migration_check_with_host(
+pub fn run_migration_check_with_ctx(
     mapper: &PathMapper,
-    host: Option<&fots_modloader_abi::HostApi>,
+    ctx: Option<&fots_modloader_sdk::plugin::PluginContext>,
 ) -> Result<Option<MigrationAction>, String> {
     let portable_path = Path::new(&mapper.portable_root);
     if migration::is_skip_check_present(portable_path) {
         log::log_line(
             "migration",
-            "run_migration_check_with_host",
+            "run_migration_check_with_ctx",
             "info",
             "skip",
             "reason=skip_check_present",
@@ -78,7 +76,7 @@ pub fn run_migration_check_with_host(
     if std::env::var("FOTS_NO_MIGRATION_UI").ok().as_deref() == Some("1") {
         log::log_line(
             "migration",
-            "run_migration_check_with_host",
+            "run_migration_check_with_ctx",
             "info",
             "skip",
             "reason=env_FOTS_NO_MIGRATION_UI",
@@ -93,18 +91,18 @@ pub fn run_migration_check_with_host(
 
     log::log_line(
         "migration",
-        "run_migration_check_with_host",
+        "run_migration_check_with_ctx",
         "info",
         "scan",
         &format!("traces={}", scan.traces.len()),
     );
 
-    let action = match host {
-        Some(h) => migration_ui::show_migration_dialog_with_host(&scan, h),
+    let action = match ctx {
+        Some(c) => migration_ui::show_migration_dialog(&scan, c),
         None => {
             log::log_line(
                 "migration",
-                "run_migration_check_with_host",
+                "run_migration_check_with_ctx",
                 "warn",
                 "no_host",
                 "action=AskNextTime",
@@ -115,7 +113,7 @@ pub fn run_migration_check_with_host(
     let summary = migration::execute_migration(action, &scan, mapper)?;
     log::log_line(
         "migration",
-        "run_migration_check_with_host",
+        "run_migration_check_with_ctx",
         "info",
         "executed",
         &format!("action={action:?} result=\"{summary}\""),
@@ -123,9 +121,9 @@ pub fn run_migration_check_with_host(
     Ok(Some(action))
 }
 
-/// Backward-compatible wrapper calling [`run_migration_check_with_host`] without a host modal runner.
+/// Backward-compatible wrapper calling [`run_migration_check_with_ctx`] without a host modal runner.
 pub fn run_migration_check_with_ui(mapper: &PathMapper) -> Result<Option<MigrationAction>, String> {
-    run_migration_check_with_host(mapper, None)
+    run_migration_check_with_ctx(mapper, None)
 }
 
 /// Install the portable file redirection and MK registry virtualization layer early
@@ -144,20 +142,20 @@ pub fn install_early() -> Result<(), String> {
 /// pre-creates the portable tree under `portable_root`, installs IAT hooks, and
 /// wires `UnityPlayer.dll` / `GameAssembly.dll` if already loaded.
 pub fn install_early_at(portable_root: PathBuf) -> Result<(), String> {
-    install_early_at_with_host(portable_root, None)
+    install_early_at_with_ctx(portable_root, None)
 }
 
-pub(crate) fn install_early_at_with_host(
+pub(crate) fn install_early_at_with_ctx(
     portable_root: PathBuf,
-    host: Option<&fots_modloader_abi::HostApi>,
+    ctx: Option<&fots_modloader_sdk::plugin::PluginContext>,
 ) -> Result<(), String> {
     let mapper = PathMapper::from_system_with_root(portable_root)?;
-    install_early_with_mapper(mapper, host)
+    install_early_with_mapper(mapper, ctx)
 }
 
 fn install_early_with_mapper(
     mapper: PathMapper,
-    host: Option<&fots_modloader_abi::HostApi>,
+    ctx: Option<&fots_modloader_sdk::plugin::PluginContext>,
 ) -> Result<(), String> {
     let cur = STATE.load(Ordering::Acquire);
     if cur == STATE_INSTALLED {
@@ -190,7 +188,7 @@ fn install_early_with_mapper(
     path::set_global_mapper(Some(mapper.clone()));
 
     // Pre-launch vanilla data detection & migration MUST run BEFORE any hooks are installed.
-    match run_migration_check_with_host(&mapper, host) {
+    match run_migration_check_with_ctx(&mapper, ctx) {
         Ok(Some(action)) => {
             log::log_line(
                 "lifecycle",
@@ -229,12 +227,12 @@ fn install_early_with_mapper(
     iat::patch_all_loaded_modules();
 
     // If UnityPlayer.dll or GameAssembly.dll are already loaded, wire them now.
-    let host_hooks = host.map(|h| h.hooks);
+    let host_hooks = ctx.map(|c| c.hooks());
     unsafe {
         let unity = GetModuleHandleW(log::to_wide_nul("UnityPlayer.dll").as_ptr());
         if !unity.is_null() {
             if let Some(hooks) = host_hooks {
-                on_unity_player_loaded_via_host(unity as usize, hooks);
+                on_unity_player_loaded_with_hooks(unity as usize, hooks);
             } else {
                 on_unity_player_loaded(unity as usize);
             }
@@ -266,15 +264,18 @@ pub fn on_unity_player_loaded(base: usize) {
 }
 
 /// Notify `portable-rs` that `UnityPlayer.dll` has loaded at `base`, installing inline
-/// hooks strictly through `fots-loader`'s shared `HostApi::hooks` (never local `minhook`).
-pub fn on_unity_player_loaded_via_host(base: usize, hooks: fots_modloader_abi::HookApi) {
+/// hooks strictly through `modloader.dll`'s shared [`fots_modloader_sdk::hooks::HookManager`].
+pub fn on_unity_player_loaded_with_hooks(
+    base: usize,
+    hooks: fots_modloader_sdk::hooks::HookManager,
+) {
     if base == 0 {
         return;
     }
     if is_installed() {
         unsafe { iat::patch_module_imports(base as HMODULE) };
     }
-    unity_inline::install_for_base_via_host(base, hooks);
+    unity_inline::install_for_base_with_manager(base, hooks);
 }
 
 /// Notify `portable-rs` that `GameAssembly.dll` has loaded at `base`.
